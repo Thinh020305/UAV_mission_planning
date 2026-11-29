@@ -1,4 +1,7 @@
 # Ba thuật toán và Balanced Strategy
+ 
+ Tài liệu này mô tả cả hai chiến lược phân nhóm đã triển khai: Balanced Strategy của
+ Section 3.2 và phương án đề xuất bổ sung dựa trên Karmarkar-Karp.
 
 ## Bài toán chung
 
@@ -62,6 +65,181 @@ Ví dụ Figure 2 với `(10,15,20,25,30)%`: nhóm A là `30+15=45%`; nhóm B l�
 Greedy không phải tìm partition tối ưu; không thay bằng subset-sum. Tại mỗi node, mã kiểm tra lại diện tích và hợp hình học. Với n requirements dương, có n lá và n−1 lần split; chi phí bao gồm các splitter trên miền con, không mặc định là O(log n). Gom nhóm có chi phí O(k log k) cho node k requirements.
 
 `NOT_ASSIGNED` có thể tham gia như một yêu cầu phụ để tổng diện tích khép kín, nhưng output role là UNASSIGNED và không được tính như UAV. Đây là lựa chọn của mô phỏng. Yêu cầu 0 trả vùng rỗng và không tạo node chia hình học vô nghĩa.
+
+## Karmarkar-Karp — phương án đề xuất cách chia bổ sung
+
+### Lý do đề xuất
+
+Balanced Strategy xây dựng hai nhóm bằng greedy giảm dần: lấy phần tử lớn nhất vào
+nhóm A, rồi đưa lần lượt phần tử còn lại vào nhóm có tổng nhỏ hơn. Cách này đơn giản
+và tạo một định hướng trực tiếp trong Section 3.2, nhưng kết quả phụ thuộc thứ tự
+chọn theo diện tích và có thể chưa cân bằng tốt nhất đối với nhiều tập yêu cầu.
+
+Karmarkar-Karp là thuật toán differencing dùng một cấu trúc heap để liên tục nối hai
+tổng lớn nhất rồi thay chúng bằng hiệu của hai tổng. Khi áp dụng để nhóm yêu cầu
+diện tích UAV, thuật toán tạo hai tập chỉ mục có tổng tương đối gần nhau trước khi
+gọi splitter. Phương án này không thay splitter PODE, NPD hoặc PDAN; nó chỉ thay quy
+tắc quyết định các yêu cầu thuộc nhánh trái và nhánh phải của mỗi node phân rã.
+
+Phương án được đặt tên mã là `karmarkar-karp` trong CLI và pipeline. Đây là
+**IMPLEMENTATION_CHOICE** của project, không phải quy tắc được nêu trong Section 3.2
+của paper.
+
+### Mô hình bài toán
+
+Cho node đang có tập yêu cầu:
+
+```text
+R = {(id_1, a_1), ..., (id_k, a_k)}
+S = sum(a_i)
+```
+
+Cần tìm hai tập `A` và `B` sao cho:
+
+```text
+A ∪ B = R
+A ∩ B = ∅
+|sum(A) - sum(B)| nhỏ
+```
+
+Số mục tiêu gửi cho splitter tại node là:
+
+```text
+target = sum(a_i với i trong A)
+```
+
+Miền node được chia thành `first` và `second`; sau đó `first` chứa các yêu cầu trong
+`A`, `second` chứa các yêu cầu trong `B`. Mỗi nhóm tiếp tục được xử lý cho đến khi
+chỉ còn một yêu cầu dương.
+
+### Giải thuật differencing
+
+Với mỗi yêu cầu ban đầu `(id_i, a_i)`, tạo một heap entry:
+
+```text
+(-a_i, i, P_i, M_i)
+```
+
+Trong đó `P_i={i}` là tập chỉ mục mang dấu cộng, `M_i=∅` là tập chỉ mục mang dấu
+trừ, còn `i` là tie-break theo thứ tự đầu vào.
+
+Lặp khi heap còn ít nhất hai phần tử:
+
+1. Lấy ra hai phần tử có trọng số lớn nhất.
+2. Giả sử trọng số của phần tử thứ nhất là `w1 >= w2`.
+3. Hợp tập dấu trừ của phần tử thứ hai vào tập dấu cộng của phần tử thứ nhất.
+4. Hợp tập dấu cộng của phần tử thứ hai vào tập dấu trừ của phần tử thứ nhất.
+5. Đưa hiệu `|w1-w2|` và hợp các tập chỉ mục mới trở lại heap.
+
+Nếu `w2 > w1`, vai trò dấu cộng và dấu trừ được đảo tương ứng. Khi heap còn một
+entry, tập chỉ mục trong thành phần dấu cộng tạo nhóm A và tập chỉ mục trong thành
+phần dấu trừ tạo nhóm B.
+
+Ví dụ với yêu cầu `(8,7,6,5,4)`, implementation trả về hai nhóm có tổng `16`
+và `14` theo tổng 30:
+
+```text
+A = {7,5,4}, sum(A) = 16
+B = {8,6},   sum(B) = 14
+```
+
+Sự khác nhau hai tổng là `2`, nhỏ hơn nhiều tập case xấu của greedy. Hai tập giữ
+nguyên ánh xạ từ chỉ mục đến ID UAV.
+
+Trong trường hợp heap cho kết quả chỉ có một tập không rỗng, implementation áp dụng
+cách dự phòng tách danh sách đã sắp giảm dần ở giữa thành hai phần. Cách dự phòng
+này bảo đảm hai nhóm không rỗng; nó không làm thay đổi bước chia đệ quy.
+
+### Liên kết với đệ quy
+
+Trong `karmarkar_karp_partition`:
+
+1. Kiểm tra danh sách requirements bằng `check_requirements`.
+2. Đưa yêu cầu diện tích bằng 0 vào kết quả dưới dạng `Polygon()` và loại khỏi node
+   phân chia.
+3. Với node còn nhiều hơn một yêu cầu dương:
+   - gọi `karmarkar_karp_groups(reqs)`;
+   - tính `target = sum(a_i for i in A)`;
+   - gọi `splitter.split(region, target)`;
+   - gọi `validate_partition` để kiểm tra diện tích, hợp và chồng lấn;
+   - ghi trace với `method='karmarkar-karp'`;
+   - đệ quy trên `(first, A)` và `(second, B)`.
+4. Khi còn một yêu cầu dương, giao toàn miền node làm vùng duy nhất của UAV đó.
+
+Trace lưu `node`, danh sách UAV, diện tích node, target và thông tin backend giống
+các chiến lược khác. Vì vậy Karmarkar-Karp có thể được hiển thị bằng trace cây;
+không cần sửa định dạng output GeoJSON hay metrics.
+
+### So sánh với Balanced
+
+| Tiêu chí | Balanced | Karmarkar-Karp |
+|---|---|---|
+| Quy tắc gom nhóm | Greedy sắp giảm dần và chọn tổng nhỏ hơn | Differencing hai tổng lớn nhất bằng heap |
+| Tính cân bằng | Xấp xỉ tốt, không tối ưu subset-sum | Cố gắng giảm hiệu tổng theo nhiều tầng |
+| Tie | Mô phỏng chọn B khi tổng bằng nhau | Tie `index` giữ thứ tự đầu vào ổn định |
+| Chuẩn bị node | O(k log k) do sorting | O(k log k) do heapify và heap operations |
+| Số node chia | `n-1` lần split cho `n` UAV dương | `n-1` lần split cho `n` UAV dương |
+| Quan hệ với splitter | Không phụ thuộc PODE/NPD/PDAN | Không phụ thuộc PODE/NPD/PDAN |
+| Vai trò trong paper | Balanced Strategy nêu trong Section 3.2 | Mở rộng đề xuất của project |
+
+`O(k log k)` ở trên chỉ đo giai đoạn gom/chọn nhóm tại node kích thước `k`.
+Tổng chi phí phụ thuộc vào chi phí của splitter và hình học mỗi node; tài liệu không
+khẳng định Karmarkar-Karp làm giảm độ phức tạp của PODE, NPD hay PDAN.
+
+### Độ phức tạp
+
+Khi gom một node có `k` phần tử:
+
+- Tạo heap: `O(k)`.
+- Heap pop/push khác nhau: một vòng lặp có tối đa `k-1` lần.
+- Mỗi pop/push có chi phí `O(log k)`.
+- Thời gian gom nhóm: `O(k log k)`.
+- Bộ nhớ: heap và hai tập chỉ mục dấu cộng/dấu trừ, tổng `O(k)`.
+
+Trong cây đầy đủ, mỗi node chia luôn không làm thay đổi tổng số leaf; có tối đa
+`n-1` lần gọi splitter cho `n` yêu cầu dương. Tổng thời gian phải cộng chi phí
+hình học thực tế của từng lần `split`, vì chi phí đó khác nhau giữa backend PODE,
+NPD và PDAN.
+
+### Lợi ích, hạn chế và vị trí đánh giá
+
+Lợi ích dự kiến là tạo hai tổng diện tích cân bằng hơn ở một số trường hợp, giảm khả
+năng một nhánh quá lớn ngay từ lần chia đầu. Điều này có thể tạo trace phân rã cân
+bằng hơn Balanced và cung cấp một phương án so sánh độc lập.
+
+Lợi ích hình dạng và compactness không được suy ra trực tiếp từ cân bằng diện tích.
+Karmarkar-Karp chỉ giải bài toán tách tập theo tổng; nó không tối ưu chu vi, không
+xem xét ràng buộc lỗ và không tối ưu layout hình học toàn miền. Kết quả cuối vẫn phụ
+thuộc hoàn toàn vào splitter.
+
+Thuật toán Karmarkar-Karp cổ điển là heuristic mạnh cho partition number, nhưng
+implementation ở đây không chạy CKK complete-karmarkar-karp. Nó không tìm tập con
+phần tử bằng enumerate toàn bộ mọi partition và không bảo đảm tổng hai nhóm là tối ưu
+toàn cục. Khi đa tập lớn, tập con tối ưu vẫn có thể nằm ngoài kết quả differencing.
+
+Các yêu cầu cần được kiểm tra theo cùng quy tắc dữ liệu của project: ID không trùng,
+diện tích hữu hạn và không âm, tổng yêu cầu bằng diện tích miền trong sai số cho phép.
+Yêu cầu 0 được giữ trong mapping dưới dạng vùng rỗng nhưng không tham gia heap.
+`NOT_ASSIGNED` vẫn có thể tham gia giống một phần tử yêu cầu; role của nó không được
+tính như UAV.
+
+Để đánh giá công bằng, ba chiến lược nên chạy cùng scenario, cùng algorithm/splitter,
+cùng tham số và cùng dữ liệu đầu ra. Chỉ số Area Error, compactness, coverage và
+runtime trong report hiện tại có thể dùng để so sánh; không nên suy ra Karmarkar-Karp
+là phương án tốt nhất chỉ dựa trên sai khác tổng yêu cầu giữa hai nhóm.
+
+### Mã liên quan
+
+- `src/karmarkar_karp_strategy.py`: `karmarkar_karp_groups`,
+  `karmarkar_karp_partition`, trace và kết quả.
+- `src/partition_engine.py`: ánh xạ strategy sang hàm partition.
+- `scripts/_cli.py`: lựa chọn `--strategy karmarkar-karp` và `--strategy all`.
+- `tests/test_strategies.py`: test gom nhóm, vùng zero/NOT_ASSIGNED, tính hợp lệ và
+  yêu cầu không hợp lệ khi chạy với ba chiến lược.
+
+Một kiểm chứng tập trung đã xác nhận nhóm `(8,7,6,5,4)` cho hai tổng `16` và `14`,
+mapping đệ quy giữ đủ ba requirement và mã nguồn compile thành công. Kiểm thử pytest
+đầy đủ cần các package native PODE/PDAN tương thích interpreter hiện tại.
 
 ## Phạm vi kiểm chứng
 
