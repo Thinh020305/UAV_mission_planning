@@ -1,7 +1,7 @@
-# Ba thuật toán và Balanced Strategy
- 
- Tài liệu này mô tả cả hai chiến lược phân nhóm đã triển khai: Balanced Strategy của
- Section 3.2 và phương án đề xuất bổ sung dựa trên Karmarkar-Karp.
+# Thuật toán chia miền và tối ưu thứ tự bằng GA
+
+Tài liệu này mô tả các splitter, chiến lược chia requirement và phương án Genetic
+Algorithm (GA) để tìm thứ tự chia có tổng chiều dài đường bay nhỏ.
 
 ## Bài toán chung
 
@@ -240,6 +240,100 @@ là phương án tốt nhất chỉ dựa trên sai khác tổng yêu cầu gi�
 Một kiểm chứng tập trung đã xác nhận nhóm `(8,7,6,5,4)` cho hai tổng `16` và `14`,
 mapping đệ quy giữ đủ ba requirement và mã nguồn compile thành công. Kiểm thử pytest
 đầy đủ cần các package native PODE/PDAN tương thích interpreter hiện tại.
+
+## Genetic Algorithm — tối ưu thứ tự chia theo kết quả path planning
+
+### Mục tiêu
+
+Balanced và Karmarkar-Karp quyết định cách gom requirements thành nhánh; GA giải một
+bài toán khác: tìm thứ tự đưa các UAV/requirements vào phép chia tuần tự sao cho tổng
+chiều dài đường bay sau path planning nhỏ nhất. Chromosome là một hoán vị của toàn bộ
+ID trong `requirements`. Hoán vị này được dùng trực tiếp bởi
+`partition_in_order`, không bị sắp xếp lại theo diện tích.
+
+Với thứ tự `id_1, ..., id_n`, tại mỗi bước, splitter tách diện tích yêu cầu của UAV
+hiện tại từ phần miền còn lại. UAV cuối cùng nhận phần miền còn lại. Vì vậy thay đổi
+thứ tự có thể thay đổi hình học các vùng dù diện tích yêu cầu vẫn được giữ nguyên.
+Mỗi lần split được kiểm tra bằng `validate_partition`.
+
+### Fitness
+
+Với mỗi chromosome, pipeline:
+
+1. Tạo các vùng bằng phép chia theo đúng thứ tự chromosome.
+2. Với từng requirement dương có kế hoạch bay, gọi
+   `path_planning.plan_coverage_path(region, **path_planning_options[id])`.
+3. Cộng giá trị `distance_m` trả về của các UAV:
+
+```text
+fitness(order) = sum(distance_m của từng UAV được lập đường bay)
+```
+
+GA tối thiểu hóa fitness. `path_planning_options` là mapping từ ID UAV sang tham số
+riêng của `plan_coverage_path`, ví dụ `fleet_xy`, `sd`, `cd`, `speed`, `mfd`,
+`obstacles` và `n_rotations`. `NOT_ASSIGNED` mặc định không chạy path planning, nhưng
+vẫn nằm trong hoán vị và tham gia bước chia; có thể thay đổi danh sách bỏ qua bằng
+`unplanned_ids`. Requirement diện tích 0 được giữ trong kết quả nhưng không tạo phép
+chia hoặc đường bay.
+
+Fitness chỉ tối thiểu hóa tổng chiều dài đường bay. GA không thêm penalty riêng cho
+số lượt rẽ, thời gian bay hoặc cờ `exceeds_mfd`; những đại lượng đó không được cộng
+vào objective hiện tại. Nếu cần tối ưu tiêu chí khác, phải thay đổi hàm fitness một
+cách tường minh.
+
+### Operators và tiến hóa quần thể
+
+- **Khởi tạo:** quần thể có `population_size` hoán vị; cá thể đầu tiên giữ thứ tự
+  requirements ban đầu, các cá thể tiếp theo được xáo trộn ngẫu nhiên.
+- **Chọn cha mẹ:** tournament selection, mặc định đấu 3 cá thể và chọn cá thể có
+  fitness thấp nhất.
+- **Lai ghép:** Order Crossover (OX). Một đoạn liên tiếp của cha thứ nhất được giữ
+  nguyên; các ID còn thiếu được điền theo thứ tự xuất hiện của cha thứ hai, đảm bảo
+  con vẫn là hoán vị hợp lệ.
+- **Đột biến:** với xác suất mặc định `0.2` cho mỗi cá thể con, chọn ngẫu nhiên hai
+  vị trí và đổi chỗ chúng.
+- **Tạo thế hệ ứng viên:** mỗi thế hệ tạo `population_size` cá thể con; ghép với
+  quần thể hiện tại để tạo pool gấp đôi.
+- **Chọn thế hệ tiếp theo:** giữ các cá thể tốt nhất chiếm 30% pool theo kích thước
+  quần thể mục tiêu; lấy ngẫu nhiên phần còn lại từ các cá thể không thuộc nhóm tốt
+  nhất. Phép làm tròn số lượng elite có thể khiến tỷ lệ xấp xỉ 30/70 khi quần thể nhỏ;
+  với kích thước mặc định 50, số lượng là 15 elite và 35 cá thể chọn ngẫu nhiên.
+
+Mặc định `population_size=50`, `generations=100`, `tournament_size=3` và
+`mutation_rate=0.2`. Thứ tự được tạo ngẫu nhiên có seed tùy chọn để tái lập kết quả.
+GA là heuristic stochastic; kết quả tốt nhất tìm được không phải chứng minh tối ưu
+toàn cục.
+
+### Lịch sử hội tụ và API
+
+Sau khi đánh giá từng thế hệ, GA ghi fitness tốt nhất của chính thế hệ đó vào CSV.
+File có đúng hai cột `iteration` và `length`; iteration bắt đầu từ 0, còn length là
+tổng `distance_m` tốt nhất của thế hệ. CSV được ghi từng dòng trong quá trình chạy để
+lịch sử vẫn có thể sử dụng nếu quá trình bị dừng giữa chừng.
+
+API `genetic_algorithm(...)` nhận polygon, requirements, splitter,
+`path_planning_options` và đường dẫn CSV. Kết quả trả về gồm `order`, `length`,
+`history` và `csv_path`. Có thể truyền `path_planner` thay thế để kiểm thử hoặc cung
+cấp một implementation tương thích; mặc định dùng `plan_coverage_path`.
+
+Chi phí đánh giá phụ thuộc vào số cá thể và độ tốn kém của splitter/path planner.
+Mỗi thế hệ đánh giá quần thể và các cá thể con; riêng một lần đánh giá sẽ chạy path
+planning cho từng UAV được lập đường bay. Vì vậy tăng population hoặc số thế hệ làm
+tăng số lần đánh giá route, không chỉ tăng chi phí phép toán trên chromosome.
+
+### Mã liên quan và phạm vi
+
+- `src/genetic_algorithm.py`: `partition_in_order`, `evaluate_order_length`,
+  `order_crossover`, `swap_mutation`, `tournament_selection` và
+  `genetic_algorithm`.
+- `src/path_planning.py`: `plan_coverage_path`, trả `distance_m` làm thành phần
+  fitness.
+- `tests/test_genetic_algorithm.py`: kiểm tra tính hợp lệ của hoán vị, mutation,
+  tournament, fitness theo chiều dài route và CSV theo thế hệ.
+
+GA tối ưu **thứ tự chia tuần tự**, không thay thế hoặc tự chọn giữa PODE/NPD/PDAN.
+So sánh GA cần cố định splitter, tham số path planning, scenario, seed và ngân sách
+đánh giá; nếu không, chênh lệch kết quả có thể đến từ cấu hình thay vì thứ tự chia.
 
 ## Phạm vi kiểm chứng
 
