@@ -338,7 +338,7 @@ Các điểm cần nhớ khi đánh giá:
 | `src/data_loader.py` | Ghép dữ liệu, chọn hull, lấy requirements, kiểm tra input |
 | `src/partition_engine.py` | Điều phối phân vùng, tính chỉ số và xuất kết quả |
 | `src/splitters/` | Adapter PODE, NPD, PDAN và interface `split(polygon, target_area)` |
-| `src/balanced_strategy.py`, `src/sequential_strategy.py` | Hai chiến lược gọi splitter |
+| `src/balanced_strategy.py`, `src/sequential_strategy.py`, `src/karmarkar_karp_strategy.py` | Ba chiến lược gọi splitter |
 | `src/validation.py`, `src/metrics.py` | Kiểm tra hình học và tính chỉ số |
 | `src/visualization.py` | Vẽ phân vùng và cây Balanced |
 | `src/fleet_analysis.py`, `src/scenario_io.py` | Module bước 1 được giữ nguyên |
